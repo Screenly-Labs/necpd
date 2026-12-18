@@ -265,10 +265,22 @@ fn status_ok(status: u8) -> Result<()> {
     }
 }
 
-/// Years above 2000 are sent as an offset from 2000, as the SDK does.
+/// The protocol's year byte is an offset from 2000 (0-99), with 0
+/// meaning "not set". A full year 2001-2099 is sent as its offset, and
+/// 1-99 is taken as an offset already, as the SDK does. Anything else,
+/// including 2000 (indistinguishable from "not set"), is rejected rather
+/// than truncated.
 fn short_year(year: u16) -> Result<u8> {
-    let year = if year > 2000 { year - 2000 } else { year };
-    u8::try_from(year).map_err(|_| Error::InvalidArgument(format!("year {year}")))
+    let offset = match year {
+        0..=99 => year,
+        2001..=2099 => year - 2000,
+        _ => {
+            return Err(Error::InvalidArgument(format!(
+                "year {year}: use 2001-2099, or 0 for not set"
+            )));
+        }
+    };
+    u8::try_from(offset).map_err(|_| Error::InvalidArgument(format!("year {year}")))
 }
 
 fn full_year(year: u8) -> u16 {
@@ -907,6 +919,20 @@ pub fn advanced_schedule_set_week(days: &[u8]) -> u8 {
 mod tests {
     use super::*;
     use crate::testing::{Fake, monitor};
+
+    #[test]
+    fn years_must_fit_the_protocol_byte() {
+        assert_eq!(short_year(0).unwrap(), 0);
+        assert_eq!(short_year(24).unwrap(), 24);
+        assert_eq!(short_year(2001).unwrap(), 1);
+        assert_eq!(short_year(2099).unwrap(), 99);
+        for year in [100, 255, 1999, 2000, 2100, 2255, u16::MAX] {
+            assert!(
+                matches!(short_year(year), Err(Error::InvalidArgument(_))),
+                "{year} was accepted"
+            );
+        }
+    }
 
     #[test]
     fn reads_the_clock() {
