@@ -52,4 +52,10 @@ cargo run --features cli -- --target tcp://192.0.2.10 status
 cargo run --features cli,rpi -- detect
 ```
 
-The crate is GPL-2.0-only. The bundled NEC opcode reference retains the license in `data/LICENSE-necpdsdk.txt`.
+## License
+
+MIT; see `LICENSE`.
+
+## Acknowledgements
+
+`necpd` is a Rust port of NEC Display Solutions' Python SDK, [necpdsdk](https://github.com/NECDisplaySolutions/necpdsdk), which is MIT-licensed. The SDK was used as the protocol reference, and its opcode reference (`data/controls.txt`) is bundled unchanged with NEC's license in `data/LICENSE-necpdsdk.txt`.
