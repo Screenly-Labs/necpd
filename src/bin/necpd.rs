@@ -1,6 +1,6 @@
 //! `necpd`: talk to a Sharp/NEC display from a shell.
 //!
-//! For checking a display by hand, e.g. inside the viewer container:
+//! For checking a display by hand:
 //!
 //! ```text
 //! necpd detect
@@ -13,13 +13,15 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use anthias_necpd::diagnostics;
-use anthias_necpd::{Monitor, PowerState, Transport, detect, opcode_names, opcodes};
+#[cfg(all(feature = "rpi", target_os = "linux"))]
+use necpd::detect;
+use necpd::diagnostics;
+use necpd::{Monitor, PowerState, Transport, opcode_names, opcodes};
 
 const USAGE: &str = "\
 usage: necpd [--target PATH|tcp://HOST[:PORT]] [--monitor-id ID] [--timeout MS] COMMAND
 
-Without --target, the Compute Module's UART is found from the device tree.
+On Linux with the rpi feature, --target defaults to the detected Compute Module UART.
 
 commands:
   detect                 show the Compute Module and the UART wired to the display
@@ -83,6 +85,7 @@ fn number(s: &str) -> Result<u16, String> {
     parsed.map_err(|_| format!("not a 16-bit number: {s}"))
 }
 
+#[cfg(all(feature = "rpi", target_os = "linux"))]
 fn print_detection() {
     let d = detect::detect();
     println!(
@@ -92,7 +95,7 @@ fn print_detection() {
     println!(
         "compute module: {}",
         d.compute_module
-            .map_or_else(|| "no".into(), anthias_necpd::detect::ComputeModule::name)
+            .map_or_else(|| "no".into(), necpd::detect::ComputeModule::name)
     );
     println!(
         "display UART:   {}",
@@ -102,17 +105,22 @@ fn print_detection() {
         )
     );
     for warning in &d.warnings {
-        println!("warning:        {warning}");
+        log::warn!("{warning}");
     }
+}
+
+fn inferred_target() -> Result<String, String> {
+    #[cfg(all(feature = "rpi", target_os = "linux"))]
+    if let Some(port) = detect::detect().serial_port {
+        return Ok(port.display().to_string());
+    }
+    Err("no display UART found; pass --target".into())
 }
 
 fn open(args: &Args) -> Result<Monitor<Box<dyn Transport>>, String> {
     let target = match &args.target {
         Some(t) => t.clone(),
-        None => detect::detect()
-            .serial_port
-            .map(|p| p.display().to_string())
-            .ok_or("no display UART found; pass --target")?,
+        None => inferred_target()?,
     };
     Monitor::open_for_monitor(&target, args.timeout, &args.monitor_id)
         .map_err(|e| format!("{target}: {e}"))
@@ -122,8 +130,13 @@ fn run(args: &Args) -> Result<(), String> {
     let cmd: Vec<&str> = args.command.iter().map(String::as_str).collect();
     match cmd.as_slice() {
         ["detect"] => {
-            print_detection();
-            return Ok(());
+            #[cfg(all(feature = "rpi", target_os = "linux"))]
+            {
+                print_detection();
+                return Ok(());
+            }
+            #[cfg(not(all(feature = "rpi", target_os = "linux")))]
+            return Err("Compute Module detection requires Linux and the rpi feature".into());
         }
         ["opcodes"] => {
             for op in opcode_names::get_opcode_list() {
@@ -137,7 +150,7 @@ fn run(args: &Args) -> Result<(), String> {
         _ => {}
     }
     let mut m = open(args)?;
-    let e = |e: anthias_necpd::Error| e.to_string();
+    let e = |e: necpd::Error| e.to_string();
     match cmd.as_slice() {
         ["status"] => println!("{}", m.power_status_read().map_err(e)?.name()),
         ["power", state] => {
@@ -202,15 +215,19 @@ fn run(args: &Args) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    env_logger::Builder::new()
+        .filter_level(log::LevelFilter::Warn)
+        .format(|buf, record| std::io::Write::write_fmt(buf, format_args!("{}\n", record.args())))
+        .init();
     let result = parse_args().and_then(|args| run(&args));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) if msg.is_empty() => {
-            eprintln!("{USAGE}");
+            log::error!("{USAGE}");
             ExitCode::from(2)
         }
         Err(msg) => {
-            eprintln!("necpd: {msg}");
+            log::error!("necpd: {msg}");
             ExitCode::FAILURE
         }
     }

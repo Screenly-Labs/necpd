@@ -26,23 +26,31 @@ pub struct MacAddress {
 pub struct IpAddress {
     /// Dotted decimal.
     pub ip: String,
+    /// IP version code returned by the monitor.
     pub ipv: u8,
 }
 
 /// Auto Tile Matrix settings (`PDAutoTileMatrixTuple`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoTileMatrix {
+    /// Number of monitor columns.
     pub h_monitors: u8,
+    /// Number of monitor rows.
     pub v_monitors: u8,
+    /// Auto Tile Matrix pattern identifier.
     pub pattern_id: u8,
+    /// Active input code.
     pub current_input_select: u8,
+    /// Tile Matrix profile memory slot.
     pub tile_matrix_mem: u8,
 }
 
 /// Reply to `command_security_lock_control`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SecurityLockStatus {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Security lock mode code.
     pub mode: u8,
 }
 
@@ -59,6 +67,7 @@ pub struct FanStatus {
 
 impl FanStatus {
     #[must_use]
+    /// Whether the display reported a fan fault.
     pub fn is_error(&self) -> bool {
         self.value == 2
     }
@@ -69,6 +78,7 @@ impl FanStatus {
 pub struct TemperatureReading {
     /// 1-based sensor number.
     pub sensor: u16,
+    /// Temperature in degrees Celsius.
     pub celsius: f64,
 }
 

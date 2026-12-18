@@ -1,27 +1,42 @@
 [package]
-name = "anthias_necpd"
+name = "necpd"
 version = "0.1.0"
-description = "Control and diagnostics for Sharp/NEC large-format displays (NEC external control protocol), in Rust"
-publish = false
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
-rust-version.workspace = true
+description = "Synchronous control and diagnostics for Sharp/NEC displays over the NEC external control protocol"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-2.0-only"
+repository = "https://github.com/Screenly-Labs/necpd"
+readme = "README.md"
+keywords = ["sharp", "nec", "display", "rs232", "signage"]
+categories = ["hardware-support"]
+include = ["src/**", "data/**", "README.md", "LICENSE"]
 
-[lib]
-name = "anthias_necpd"
+[features]
+default = ["serial", "tcp"]
+serial = ["dep:rustix"]
+tcp = []
+rpi = ["serial"]
+cli = ["dep:env_logger"]
 
-# A command-line client, for checking a display by hand (and on hardware
-# this crate could not be tested on).
 [[bin]]
 name = "necpd"
 path = "src/bin/necpd.rs"
+required-features = ["cli"]
 
 [dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "termios", "event"] }
+thiserror = "2"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, optional = true }
 
-[lints]
-workspace = true
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", optional = true, default-features = false, features = ["std", "fs", "termios", "event"] }
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile = "3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

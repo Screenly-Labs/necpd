@@ -26,8 +26,11 @@ use std::path::{Path, PathBuf};
 /// A Raspberry Pi Compute Module generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComputeModule {
+    /// First-generation Compute Module.
     Cm1,
+    /// Compute Module 3 or 3+.
     Cm3,
+    /// Compute Module 4.
     Cm4,
     /// A newer module neither guide covers (e.g. CM5).
     Other(u8),
@@ -52,6 +55,7 @@ impl ComputeModule {
     }
 
     #[must_use]
+    /// The Compute Module generation label.
     pub fn name(self) -> String {
         match self {
             ComputeModule::Cm1 => "CM1".into(),
@@ -80,6 +84,7 @@ impl ComputeModule {
 pub struct Detection {
     /// The device-tree model string, if readable.
     pub model: Option<String>,
+    /// Detected Compute Module generation, when recognized.
     pub compute_module: Option<ComputeModule>,
     /// The tty wired to GPIO 14/15, when it exists.
     pub serial_port: Option<PathBuf>,

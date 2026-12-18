@@ -13,15 +13,19 @@ use crate::transport::{DEFAULT_REPLY_TIMEOUT, Target, Transport};
 pub struct OpcodeValue {
     /// 0 when the opcode is supported, 1 when it is not.
     pub result: u8,
+    /// Opcode echoed by the display.
     pub opcode: u16,
     /// 0 = set parameter, 1 = momentary.
     pub kind: u8,
+    /// Maximum value reported for this opcode.
     pub max_value: u16,
+    /// Current parameter value reported by the display.
     pub current_value: u16,
 }
 
 impl OpcodeValue {
     #[must_use]
+    /// Whether the display accepted this opcode.
     pub fn supported(&self) -> bool {
         self.result == 0
     }
@@ -30,10 +34,15 @@ impl OpcodeValue {
 /// Display power states (`PD_POWER_STATES`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerState {
+    /// The display reported an invalid power state.
     Error,
+    /// The display is on.
     On,
+    /// The display is in standby.
     Standby,
+    /// The display is suspended.
     Suspend,
+    /// The display is off.
     Off,
     /// A value the reference does not define.
     Other(u16),
@@ -41,6 +50,7 @@ pub enum PowerState {
 
 impl PowerState {
     #[must_use]
+    /// Decode the wire value, preserving unrecognized states.
     pub fn from_value(value: u16) -> Self {
         match value {
             0 => PowerState::Error,
@@ -53,6 +63,7 @@ impl PowerState {
     }
 
     #[must_use]
+    /// Encode the state as its wire value.
     pub fn value(self) -> u16 {
         match self {
             PowerState::Error => 0,
@@ -65,6 +76,7 @@ impl PowerState {
     }
 
     #[must_use]
+    /// The protocol state as a lowercase display label.
     pub fn name(self) -> &'static str {
         match self {
             PowerState::Error => "error",
@@ -80,6 +92,7 @@ impl PowerState {
 /// Timing report for the current input (`command_get_timing_report`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimingReport {
+    /// Status byte returned by the display.
     pub status: u8,
     /// Horizontal frequency in units of 0.01 kHz.
     pub h_freq: u16,
@@ -114,6 +127,7 @@ impl Monitor<Box<dyn Transport>> {
         Self::open_with_timeout(target, DEFAULT_REPLY_TIMEOUT)
     }
 
+    /// Open a target with the given reply and write timeout.
     pub fn open_with_timeout(target: &str, timeout: Duration) -> Result<Self> {
         Ok(Monitor::new(Target::parse(target).open(timeout)?))
     }
@@ -157,6 +171,7 @@ impl<T: Transport> Monitor<T> {
     }
 
     #[must_use]
+    /// The wire address used for outgoing requests.
     pub fn destination_address(&self) -> u8 {
         self.destination
     }

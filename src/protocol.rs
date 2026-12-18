@@ -16,12 +16,15 @@
 //! `read_command_reply`), with stricter hex decoding: the SDK turns a
 //! non-hex digit into 0, this module reports a malformed reply.
 
-use std::fmt;
 use std::io;
 
+/// Start-of-header marker.
 pub const SOH: u8 = 0x01;
+/// Start-of-text marker.
 pub const STX: u8 = 0x02;
+/// End-of-text marker.
 pub const ETX: u8 = 0x03;
+/// Carriage return terminating the frame.
 pub const CR: u8 = 0x0D;
 /// The reserved byte after SOH, and the address of the controller.
 pub const CONTROLLER: u8 = b'0';
@@ -36,58 +39,47 @@ pub const MAX_PAYLOAD: usize = 0xFF - 2;
 
 /// Message types.
 pub mod message_type {
+    /// Command request message type.
     pub const COMMAND: u8 = b'A';
+    /// Command response message type.
     pub const COMMAND_REPLY: u8 = b'B';
+    /// Parameter read request message type.
     pub const GET_PARAMETER: u8 = b'C';
+    /// Parameter read response message type.
     pub const GET_PARAMETER_REPLY: u8 = b'D';
+    /// Parameter write request message type.
     pub const SET_PARAMETER: u8 = b'E';
+    /// Parameter write response message type.
     pub const SET_PARAMETER_REPLY: u8 = b'F';
 }
 
 /// Everything that can go wrong talking to a display.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The port or socket could not be opened, read or written.
-    Io(io::Error),
+    #[error("I/O error: {0}")]
+    Io(#[source] io::Error),
     /// Nothing (or not enough) arrived within the reply timeout.
+    #[error("no reply within the timeout")]
     Timeout,
     /// A reply arrived but is not the one the command expects.
+    #[error("unexpected reply: {0}")]
     UnexpectedReply(String),
-    /// The display answered with the NULL message: busy, or it does not
-    /// know the command.
+    /// The display returned a NULL message because it was busy or did not recognize the command.
+    #[error("NULL message reply (display busy or unknown command)")]
     NullMessage,
-    /// The command failed twice, the second time with a NULL message,
-    /// so the display is taken not to support it (the SDK's rule).
+    /// The command failed twice, the second time with a NULL message.
+    #[error("command not supported by this display")]
     NotSupported,
     /// The reply carried a non-zero status/result code.
+    #[error("display returned status {0:#04x}")]
     CommandStatus(u8),
     /// The caller passed a value the protocol cannot carry.
+    #[error("invalid argument: {0}")]
     InvalidArgument(String),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Io(err) => write!(f, "I/O error: {err}"),
-            Error::Timeout => f.write_str("no reply within the timeout"),
-            Error::UnexpectedReply(what) => write!(f, "unexpected reply: {what}"),
-            Error::NullMessage => {
-                f.write_str("NULL message reply (display busy or unknown command)")
-            }
-            Error::NotSupported => f.write_str("command not supported by this display"),
-            Error::CommandStatus(code) => write!(f, "display returned status {code:#04x}"),
-            Error::InvalidArgument(what) => write!(f, "invalid argument: {what}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Error::Io(err) => Some(err),
-            _ => None,
-        }
-    }
+    /// The requested transport is unavailable on this target or was disabled at build time.
+    #[error("{0} transport is unavailable on this build")]
+    TransportUnavailable(&'static str),
 }
 
 impl From<io::Error> for Error {
@@ -99,6 +91,7 @@ impl From<io::Error> for Error {
     }
 }
 
+/// Result of an operation using the NEC protocol.
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub(crate) fn unexpected(what: impl Into<String>) -> Error {
@@ -113,6 +106,7 @@ pub struct Payload(Vec<u8>);
 
 impl Payload {
     #[must_use]
+    /// Start an empty payload.
     pub fn new() -> Self {
         Self::default()
     }
@@ -140,11 +134,13 @@ impl Payload {
     }
 
     #[must_use]
+    /// Borrow the accumulated payload bytes.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 
     #[must_use]
+    /// Consume the builder and return its payload.
     pub fn into_bytes(self) -> Vec<u8> {
         self.0
     }
@@ -180,6 +176,7 @@ pub struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     #[must_use]
+    /// Read fields from the start of a payload.
     pub fn new(data: &'a [u8]) -> Self {
         Self { data, pos: 0 }
     }
@@ -231,11 +228,13 @@ impl<'a> Reader<'a> {
     }
 
     #[must_use]
+    /// The number of unread bytes.
     pub fn remaining(&self) -> usize {
         self.data.len() - self.pos
     }
 
     #[must_use]
+    /// The number of bytes consumed.
     pub fn position(&self) -> usize {
         self.pos
     }
@@ -244,9 +243,13 @@ impl<'a> Reader<'a> {
 /// One decoded frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
+    /// Wire address of the receiver.
     pub destination: u8,
+    /// Wire address of the sender.
     pub source: u8,
+    /// Wire message type byte.
     pub message_type: u8,
+    /// Message bytes between the framing delimiters.
     pub payload: Vec<u8>,
 }
 

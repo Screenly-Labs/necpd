@@ -19,12 +19,19 @@ use crate::transport::Transport;
 /// dict without a serialisation framework.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
+    /// The field has no value.
     Null,
+    /// Boolean field.
     Bool(bool),
+    /// Integer reading or code.
     Int(i64),
+    /// Floating-point reading.
     Float(f64),
+    /// Text field.
     Text(String),
+    /// Ordered list of values.
     List(Vec<Value>),
+    /// Named fields in snapshot order.
     Map(Vec<(String, Value)>),
 }
 

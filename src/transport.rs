@@ -1,19 +1,21 @@
-//! Byte transports to a display: the Compute Module's internal UART, an
-//! external RS-232C port, or the display's LAN control port (TCP 7142).
+//! Synchronous transports for the NEC external control protocol.
 
-use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::os::fd::{AsFd, OwnedFd};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::{Mode, OFlags, open};
-use rustix::termios::{
-    ControlModes, OptionalActions, QueueSelector, tcflush, tcgetattr, tcsetattr,
-};
+use std::path::PathBuf;
+use std::time::Duration;
+#[cfg(any(all(unix, feature = "serial"), feature = "tcp"))]
+use std::time::Instant;
 
 use crate::protocol::{Error, ReadExact, Result};
+
+#[cfg(all(unix, feature = "serial"))]
+mod serial;
+#[cfg(feature = "tcp")]
+mod tcp;
+
+#[cfg(all(unix, feature = "serial"))]
+pub use serial::SerialTransport;
+#[cfg(feature = "tcp")]
+pub use tcp::TcpTransport;
 
 /// Baud rate of the display's control port (`from_com_port`: 9600 8N1,
 /// no flow control).
@@ -61,6 +63,7 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
 }
 
+#[cfg(any(all(unix, feature = "serial"), feature = "tcp"))]
 fn remaining(deadline: Instant) -> Result<Duration> {
     deadline
         .checked_duration_since(Instant::now())
@@ -68,219 +71,12 @@ fn remaining(deadline: Instant) -> Result<Duration> {
         .ok_or(Error::Timeout)
 }
 
-/// A serial port (`/dev/ttyS0`, `/dev/ttyAMA0`, a USB adapter...).
-pub struct SerialTransport {
-    path: PathBuf,
-    fd: OwnedFd,
-    timeout: Duration,
-}
-
-impl SerialTransport {
-    /// Open `path` at 9600 8N1, raw, without flow control.
-    pub fn open(path: impl AsRef<Path>, timeout: Duration) -> Result<Self> {
-        let path = path.as_ref().to_path_buf();
-        let fd = open_serial(&path)?;
-        Ok(Self { path, fd, timeout })
-    }
-
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-fn open_serial(path: &Path) -> Result<OwnedFd> {
-    let fd = open(
-        path,
-        OFlags::RDWR | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|e| Error::Io(io::Error::from(e)))?;
-    let mut tio = tcgetattr(&fd).map_err(|e| Error::Io(io::Error::from(e)))?;
-    tio.make_raw();
-    tio.control_modes &= !(ControlModes::CSIZE
-        | ControlModes::PARENB
-        | ControlModes::CSTOPB
-        | ControlModes::CRTSCTS);
-    tio.control_modes |= ControlModes::CS8 | ControlModes::CREAD | ControlModes::CLOCAL;
-    tio.input_modes &= !(rustix::termios::InputModes::IXON
-        | rustix::termios::InputModes::IXOFF
-        | rustix::termios::InputModes::IXANY);
-    tio.set_speed(BAUD_RATE)
-        .map_err(|e| Error::Io(io::Error::from(e)))?;
-    tcsetattr(&fd, OptionalActions::Now, &tio).map_err(|e| Error::Io(io::Error::from(e)))?;
-    tcflush(&fd, QueueSelector::IOFlush).map_err(|e| Error::Io(io::Error::from(e)))?;
-    Ok(fd)
-}
-
-fn wait_readable(fd: impl AsFd, timeout: Duration) -> Result<bool> {
-    let ts = Timespec::try_from(timeout).map_err(|_| Error::Timeout)?;
-    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
-    match poll(&mut fds, Some(&ts)) {
-        Ok(n) => Ok(n > 0),
-        Err(rustix::io::Errno::INTR) => Ok(false),
-        Err(e) => Err(Error::Io(io::Error::from(e))),
-    }
-}
-
-impl ReadExact for SerialTransport {
-    fn read_exact_timeout(&mut self, buf: &mut [u8]) -> Result<()> {
-        let deadline = Instant::now() + self.timeout;
-        let mut filled = 0;
-        while filled < buf.len() {
-            if !wait_readable(&self.fd, remaining(deadline)?)? {
-                continue;
-            }
-            match rustix::io::read(&self.fd, &mut buf[filled..]) {
-                Ok(0) => return Err(Error::Io(io::ErrorKind::UnexpectedEof.into())),
-                Ok(n) => filled += n,
-                Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => {}
-                Err(e) => return Err(Error::Io(io::Error::from(e))),
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Transport for SerialTransport {
-    fn send(&mut self, data: &[u8]) -> Result<()> {
-        tcflush(&self.fd, QueueSelector::IFlush).map_err(|e| Error::Io(io::Error::from(e)))?;
-        let deadline = Instant::now() + self.timeout;
-        let mut sent = 0;
-        while sent < data.len() {
-            remaining(deadline)?;
-            match rustix::io::write(&self.fd, &data[sent..]) {
-                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
-                Ok(n) => sent += n,
-                Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => {
-                    let ts =
-                        Timespec::try_from(remaining(deadline)?).map_err(|_| Error::Timeout)?;
-                    let mut fds = [PollFd::new(&self.fd, PollFlags::OUT)];
-                    poll(&mut fds, Some(&ts)).map_err(|e| Error::Io(io::Error::from(e)))?;
-                }
-                Err(e) => return Err(Error::Io(io::Error::from(e))),
-            }
-        }
-        Ok(())
-    }
-
-    fn reopen(&mut self) -> Result<()> {
-        self.fd = open_serial(&self.path)?;
-        Ok(())
-    }
-
-    fn timeout(&self) -> Duration {
-        self.timeout
-    }
-
-    fn set_timeout(&mut self, timeout: Duration) {
-        self.timeout = timeout;
-    }
-}
-
-/// The display's LAN control port.
-pub struct TcpTransport {
-    address: SocketAddr,
-    stream: TcpStream,
-    timeout: Duration,
-}
-
-impl TcpTransport {
-    /// Connect to `address` (`host:port`; the port defaults to 7142).
-    pub fn connect(address: &str, timeout: Duration) -> Result<Self> {
-        let address = resolve(address)?;
-        let stream = connect(address, timeout)?;
-        Ok(Self {
-            address,
-            stream,
-            timeout,
-        })
-    }
-
-    #[must_use]
-    pub fn address(&self) -> SocketAddr {
-        self.address
-    }
-}
-
-fn resolve(address: &str) -> Result<SocketAddr> {
-    let with_port = if address.parse::<SocketAddr>().is_ok() || has_port(address) {
-        address.to_string()
-    } else {
-        format!("{address}:{LAN_PORT}")
-    };
-    with_port
-        .to_socket_addrs()?
-        .next()
-        .ok_or_else(|| Error::InvalidArgument(format!("cannot resolve {address:?}")))
-}
-
-fn has_port(address: &str) -> bool {
-    // host:port, but not a bare IPv6 address.
-    match address.rsplit_once(':') {
-        Some((host, port)) => !host.contains(':') && port.parse::<u16>().is_ok(),
-        None => false,
-    }
-}
-
-fn connect(address: SocketAddr, timeout: Duration) -> Result<TcpStream> {
-    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT.min(timeout))?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_nodelay(true)?;
-    Ok(stream)
-}
-
-impl ReadExact for TcpTransport {
-    fn read_exact_timeout(&mut self, buf: &mut [u8]) -> Result<()> {
-        let deadline = Instant::now() + self.timeout;
-        let mut filled = 0;
-        while filled < buf.len() {
-            self.stream.set_read_timeout(Some(remaining(deadline)?))?;
-            match self.stream.read(&mut buf[filled..]) {
-                Ok(0) => return Err(Error::Io(io::ErrorKind::UnexpectedEof.into())),
-                Ok(n) => filled += n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Transport for TcpTransport {
-    fn send(&mut self, data: &[u8]) -> Result<()> {
-        let deadline = Instant::now() + self.timeout;
-        let mut unsent = data;
-        while !unsent.is_empty() {
-            self.stream.set_write_timeout(Some(remaining(deadline)?))?;
-            match self.stream.write(unsent) {
-                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
-                Ok(n) => unsent = &unsent[n..],
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(())
-    }
-
-    fn reopen(&mut self) -> Result<()> {
-        self.stream = connect(self.address, self.timeout)?;
-        Ok(())
-    }
-
-    fn timeout(&self) -> Duration {
-        self.timeout
-    }
-
-    fn set_timeout(&mut self, timeout: Duration) {
-        self.timeout = timeout;
-    }
-}
-
 /// Where a display is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
+    /// Path to a serial device.
     Serial(PathBuf),
+    /// LAN host or socket address.
     Lan(String),
 }
 
@@ -303,10 +99,18 @@ impl Target {
 
     /// Open a transport to this target.
     pub fn open(&self, timeout: Duration) -> Result<Box<dyn Transport>> {
-        Ok(match self {
-            Target::Serial(path) => Box::new(SerialTransport::open(path, timeout)?),
-            Target::Lan(address) => Box::new(TcpTransport::connect(address, timeout)?),
-        })
+        #[cfg(not(any(all(unix, feature = "serial"), feature = "tcp")))]
+        let _ = timeout;
+        match self {
+            #[cfg(all(unix, feature = "serial"))]
+            Self::Serial(path) => Ok(Box::new(SerialTransport::open(path, timeout)?)),
+            #[cfg(not(all(unix, feature = "serial")))]
+            Self::Serial(_) => Err(Error::TransportUnavailable("serial")),
+            #[cfg(feature = "tcp")]
+            Self::Lan(address) => Ok(Box::new(TcpTransport::connect(address, timeout)?)),
+            #[cfg(not(feature = "tcp"))]
+            Self::Lan(_) => Err(Error::TransportUnavailable("tcp")),
+        }
     }
 }
 
@@ -337,12 +141,5 @@ mod tests {
             Target::parse("192.168.1.10:7142"),
             Target::Lan("192.168.1.10:7142".into())
         );
-    }
-
-    #[test]
-    fn adds_the_default_port() {
-        assert_eq!(resolve("127.0.0.1").unwrap().port(), LAN_PORT);
-        assert_eq!(resolve("127.0.0.1:9").unwrap().port(), 9);
-        assert!(!has_port("::1"));
     }
 }

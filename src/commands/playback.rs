@@ -22,43 +22,71 @@ const MAX_PROFILE: u8 = 4;
 /// Proof of play status (`PDProofOfPlayStatusTuple`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProofOfPlayStatus {
+    /// Error flags for proof of play.
     pub error_status: u8,
+    /// Number of stored log entries.
     pub total_number: u16,
+    /// Maximum number of log entries.
     pub maximum_number: u16,
+    /// Current logging state code.
     pub current_status: u8,
 }
 
 /// One proof of play log entry (`PDProofOfPlayLogItemTuple`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProofOfPlayLogItem {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Index of this log entry.
     pub log_number: u16,
+    /// Display input source code.
     pub input: u8,
+    /// Horizontal resolution of the input signal.
     pub signal_h_resolution: u16,
+    /// Vertical resolution of the input signal.
     pub signal_v_resolution: u16,
+    /// Audio input source code.
     pub audio_input: u8,
+    /// Status code for the audio input.
     pub audio_input_status: u8,
+    /// Picture status code recorded in the entry.
     pub picture_status: u8,
+    /// Audio status code recorded in the entry.
     pub audio_status: u8,
+    /// Calendar year.
     pub year: u16,
+    /// Calendar month, 1–12.
     pub month: u8,
+    /// Day of the month.
     pub day: u8,
+    /// Hour in 24-hour time.
     pub hour: u8,
+    /// Minute within the hour.
     pub minute: u8,
+    /// Second within the minute.
     pub second: u8,
+    /// Reserved protocol field 1.
     pub reserved_1: u8,
+    /// Reserved protocol field 2.
     pub reserved_2: u8,
+    /// Reserved protocol field 3.
     pub reserved_3: u8,
 }
 
 /// A validated date and time from a proof of play log entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProofOfPlayDateTime {
+    /// Calendar year.
     pub year: u16,
+    /// Calendar month, 1–12.
     pub month: u8,
+    /// Day of the month.
     pub day: u8,
+    /// Hour in 24-hour time.
     pub hour: u8,
+    /// Minute within the hour.
     pub minute: u8,
+    /// Second within the minute.
     pub second: u8,
 }
 
@@ -66,18 +94,31 @@ pub struct ProofOfPlayDateTime {
 /// (`PDHelperProofOfPlayLogItemTuple`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HelperProofOfPlayLogItem {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Index of this log entry.
     pub log_number: u16,
+    /// Display input source code.
     pub input: u8,
+    /// Horizontal resolution of the input signal.
     pub signal_h_resolution: u16,
+    /// Vertical resolution of the input signal.
     pub signal_v_resolution: u16,
+    /// Audio input source code.
     pub audio_input: u8,
+    /// Status code for the audio input.
     pub audio_input_status: u8,
+    /// Picture status code recorded in the entry.
     pub picture_status: u8,
+    /// Audio status code recorded in the entry.
     pub audio_status: u8,
+    /// Display clock timestamp for this log entry.
     pub date_time: ProofOfPlayDateTime,
+    /// Reserved protocol field 1.
     pub reserved_1: u8,
+    /// Reserved protocol field 2.
     pub reserved_2: u8,
+    /// Reserved protocol field 3.
     pub reserved_3: u8,
 }
 
@@ -143,39 +184,73 @@ pub struct TileMatrixProfile {
 /// PIP/PBP settings held in a profile memory (`PDPIPPBPProfileTuple`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PipPbpProfile {
+    /// Profile memory slot number.
     pub profile_number: u8,
+    /// Picture-in-picture or picture-by-picture mode code.
     pub pip_pbp_mode: u8,
+    /// Input source code for picture 1.
     pub picture1_input: u8,
+    /// Input source code for picture 2.
     pub picture2_input: u8,
+    /// Input source code for picture 3.
     pub picture3_input: u8,
+    /// Input source code for picture 4.
     pub picture4_input: u8,
+    /// Size value for picture 1.
     pub picture1_size: u8,
+    /// Size value for picture 2.
     pub picture2_size: u8,
+    /// Size value for picture 3.
     pub picture3_size: u8,
+    /// Size value for picture 4.
     pub picture4_size: u8,
+    /// Aspect ratio code for picture 1.
     pub picture1_aspect: u8,
+    /// Aspect ratio code for picture 2.
     pub picture2_aspect: u8,
+    /// Aspect ratio code for picture 3.
     pub picture3_aspect: u8,
+    /// Aspect ratio code for picture 4.
     pub picture4_aspect: u8,
+    /// Horizontal position for picture 1.
     pub picture1_h_position: u8,
+    /// Horizontal position for picture 2.
     pub picture2_h_position: u8,
+    /// Horizontal position for picture 3.
     pub picture3_h_position: u8,
+    /// Horizontal position for picture 4.
     pub picture4_h_position: u8,
+    /// Vertical position for picture 1.
     pub picture1_v_position: u8,
+    /// Vertical position for picture 2.
     pub picture2_v_position: u8,
+    /// Vertical position for picture 3.
     pub picture3_v_position: u8,
+    /// Vertical position for picture 4.
     pub picture4_v_position: u8,
+    /// Reserved protocol field 11.
     pub reserved_11: u8,
+    /// Reserved protocol field 12.
     pub reserved_12: u8,
+    /// Reserved protocol field 13.
     pub reserved_13: u8,
+    /// Reserved protocol field 14.
     pub reserved_14: u8,
+    /// Reserved protocol field 15.
     pub reserved_15: u8,
+    /// Reserved protocol field 16.
     pub reserved_16: u8,
+    /// Reserved protocol field 17.
     pub reserved_17: u8,
+    /// Reserved protocol field 18.
     pub reserved_18: u8,
+    /// Reserved protocol field 19.
     pub reserved_19: u8,
+    /// Reserved protocol field 20.
     pub reserved_20: u8,
+    /// Reserved protocol field 21.
     pub reserved_21: u8,
+    /// Reserved protocol field 22.
     pub reserved_22: u8,
 }
 

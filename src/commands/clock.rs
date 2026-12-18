@@ -14,13 +14,19 @@ use crate::transport::Transport;
 /// The display's clock (`PDDateTimeTuple`). `year` is 0-99 (from 2000).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DateTime {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Year offset from 2000.
     pub year: u8,
+    /// Calendar month, 1–12.
     pub month: u8,
+    /// Day of the month.
     pub day: u8,
     /// 0-6; ignored on write (the display works it out).
     pub weekday: u8,
+    /// Hour in 24-hour time.
     pub hour: u8,
+    /// Minute within the hour.
     pub minute: u8,
     /// 0 = off, 1 = on.
     pub daylight_savings: u8,
@@ -30,32 +36,54 @@ pub struct DateTime {
 /// Python `datetime`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CalendarDateTime {
+    /// Calendar year.
     pub year: u16,
+    /// Calendar month, 1–12.
     pub month: u8,
+    /// Day of the month.
     pub day: u8,
+    /// Hour in 24-hour time.
     pub hour: u8,
+    /// Minute within the hour.
     pub minute: u8,
 }
 
 /// A basic schedule program (`PDScheduleTuple`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Schedule {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Schedule program number.
     pub program_no: u8,
+    /// Hour at which the display turns on.
     pub turn_on_hour: u8,
+    /// Minute at which the display turns on.
     pub turn_on_minute: u8,
+    /// Hour at which the display turns off.
     pub turn_off_hour: u8,
+    /// Minute at which the display turns off.
     pub turn_off_minute: u8,
+    /// Input code selected when the schedule runs.
     pub timer_input: u8,
+    /// Schedule weekday bit field.
     pub week_setting: u8,
+    /// Schedule options byte.
     pub option: u8,
+    /// Display picture mode code.
     pub picture_mode: u8,
+    /// Vendor extension byte 1.
     pub extension_1: u8,
+    /// Vendor extension byte 2.
     pub extension_2: u8,
+    /// Vendor extension byte 3.
     pub extension_3: u8,
+    /// Vendor extension byte 4.
     pub extension_4: u8,
+    /// Vendor extension byte 5.
     pub extension_5: u8,
+    /// Vendor extension byte 6.
     pub extension_6: u8,
+    /// Vendor extension byte 7.
     pub extension_7: u8,
 }
 
@@ -63,8 +91,11 @@ pub struct Schedule {
 /// (`PDScheduleEnableDisableTuple`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScheduleEnableDisable {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Schedule program number.
     pub program_no: u8,
+    /// Reported schedule enable or disable value.
     pub enable_disable: u8,
 }
 
@@ -72,65 +103,98 @@ pub struct ScheduleEnableDisable {
 /// the full year (2000 + n), or 0 when unset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AdvancedSchedule {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Schedule program number.
     pub program_no: u8,
     /// [`schedule::ON_EVENT`] or [`schedule::OFF_EVENT`].
     pub event: u8,
+    /// Hour in 24-hour time.
     pub hour: u8,
+    /// Minute within the hour.
     pub minute: u8,
+    /// Display input source code.
     pub input: u8,
     /// Day bits, see [`schedule::MONDAY`] and friends.
     pub week: u8,
     /// Type bits, see [`schedule::EVERY_DAY`] and friends.
     pub kind: u8,
+    /// Display picture mode code.
     pub picture_mode: u8,
+    /// Calendar year.
     pub year: u16,
+    /// Calendar month, 1–12.
     pub month: u8,
+    /// Day of the month.
     pub day: u8,
+    /// Schedule ordering value.
     pub order: u8,
+    /// Vendor extension byte 1.
     pub extension_1: u8,
+    /// Vendor extension byte 2.
     pub extension_2: u8,
+    /// Vendor extension byte 3.
     pub extension_3: u8,
 }
 
 /// A holiday (`PDHolidayTuple`). `year` is the full year or 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Holiday {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Holiday entry identifier.
     pub id: u8,
     /// Bit 0: date range, bit 1: single date, bit 2: day of a week.
     pub kind: u8,
+    /// Calendar year.
     pub year: u16,
+    /// Calendar month, 1–12.
     pub month: u8,
+    /// Day of the month.
     pub day: u8,
+    /// Week within the month for a recurring holiday.
     pub week_of_month: u8,
+    /// Weekday code for a recurring holiday.
     pub day_of_week: u8,
+    /// Month in which the rule ends.
     pub end_month: u8,
+    /// Last day of the date range.
     pub end_day: u8,
 }
 
 /// The weekend days (`PDWeekendTuple`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Weekend {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Bit field for days treated as weekends.
     pub weekend: u8,
 }
 
 /// Daylight savings rules (`PDDaylightSavingsTuple`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DaylightSavings {
+    /// Status byte returned by the display.
     pub status: u8,
+    /// Month in which daylight saving time begins.
     pub begin_month: u8,
     /// Week of the month, 1-5.
     pub begin_day1: u8,
     /// Day of the week, 1-7.
     pub begin_day2: u8,
+    /// Hour of the daylight saving transition.
     pub begin_time_hour: u8,
+    /// Minute of the daylight saving transition.
     pub begin_time_minute: u8,
+    /// Month in which the rule ends.
     pub end_month: u8,
+    /// Week of the month for the end transition, 1–5.
     pub end_day1: u8,
+    /// Day of the week for the end transition, 1–7.
     pub end_day2: u8,
+    /// Hour of the end transition.
     pub end_time_hour: u8,
+    /// Minute of the end transition.
     pub end_time_minute: u8,
     /// 0-3.
     pub time_difference: u8,
@@ -138,23 +202,39 @@ pub struct DaylightSavings {
 
 /// Schedule constants (the SDK's `PDSchedule` class).
 pub mod schedule {
+    /// Schedule event that turns the display on.
     pub const ON_EVENT: u8 = 1;
+    /// Schedule event that turns the display off.
     pub const OFF_EVENT: u8 = 2;
 
+    /// Schedule flag for every day.
     pub const EVERY_DAY: u8 = 0x01;
+    /// Schedule flag for specific days.
     pub const SPECIFIC_DAYS: u8 = 0x02;
+    /// Schedule flag for enabled.
     pub const ENABLED: u8 = 0x04;
+    /// Schedule flag for weekdays.
     pub const WEEKDAYS: u8 = 0x08;
+    /// Schedule flag for weekends.
     pub const WEEKENDS: u8 = 0x10;
+    /// Schedule flag for holidays.
     pub const HOLIDAYS: u8 = 0x20;
+    /// Schedule flag for one day.
     pub const ONE_DAY: u8 = 0x40;
 
+    /// Schedule flag for monday.
     pub const MONDAY: u8 = 0x01;
+    /// Schedule flag for tuesday.
     pub const TUESDAY: u8 = 0x02;
+    /// Schedule flag for wednesday.
     pub const WEDNESDAY: u8 = 0x04;
+    /// Schedule flag for thursday.
     pub const THURSDAY: u8 = 0x08;
+    /// Schedule flag for friday.
     pub const FRIDAY: u8 = 0x10;
+    /// Schedule flag for saturday.
     pub const SATURDAY: u8 = 0x20;
+    /// Schedule flag for sunday.
     pub const SUNDAY: u8 = 0x40;
 }
 
