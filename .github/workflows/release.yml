@@ -343,7 +343,31 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
 
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          files: dist/*
-          generate_release_notes: true
+      # The GitHub Release, with the gh CLI that is preinstalled on the
+      # runner. Same result as the softprops/action-gh-release step it
+      # replaces: every file in dist/ as an asset, generated notes, not a
+      # pre-release, marked latest.
+      #
+      # Created as a draft, filled, then published, so the release never
+      # appears without its assets (and this keeps working if immutable
+      # releases are switched on). A re-run of this job finds the existing
+      # release and replaces its assets with --clobber instead of failing.
+      - name: publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          shopt -s nullglob
+          files=(dist/*)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::nothing to release in dist/"; exit 1; }
+          export GH_REPO="${GITHUB_REPOSITORY}"
+
+          if ! gh release view "${TAG}" > /dev/null 2>&1; then
+            gh release create "${TAG}" --verify-tag --draft \
+              --title "${TAG}" --generate-notes
+          fi
+          gh release upload "${TAG}" "${files[@]}" --clobber
+          if [ "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = "true" ]; then
+            gh release edit "${TAG}" --draft=false --latest
+          fi
+          echo "released ${TAG} with ${#files[@]} assets"
