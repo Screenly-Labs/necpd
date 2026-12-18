@@ -177,11 +177,13 @@ fn decode_setting(opcode: u16, result: Result<crate::OpcodeValue>) -> Result<Val
 
 /// Reads fields one by one, and stops reading once the display stops
 /// answering, so a display that goes away mid-snapshot costs one
-/// timeout rather than one per field.
+/// timeout rather than one per field. A cancelled read stops it too,
+/// and fails the whole snapshot (see [`snapshot`]).
 struct Collector<'a, T: Transport> {
     monitor: &'a mut Monitor<T>,
     out: Vec<(String, Value)>,
     stopped: Option<String>,
+    cancelled: bool,
 }
 
 impl<T: Transport> Collector<'_, T> {
@@ -191,11 +193,15 @@ impl<T: Transport> Collector<'_, T> {
         read: impl FnOnce(&mut Monitor<T>) -> Result<R>,
         convert: impl FnOnce(R) -> Value,
     ) {
-        if self.stopped.is_some() {
+        if self.stopped.is_some() || self.cancelled {
             return;
         }
         let value = match read(self.monitor) {
             Ok(r) => convert(r),
+            Err(Error::Cancelled) => {
+                self.cancelled = true;
+                return;
+            }
             Err(e) => {
                 if matches!(e, Error::Timeout | Error::Io(_)) {
                     self.stopped = Some(format!("stopped at {key}: {e}"));
@@ -211,6 +217,7 @@ impl<T: Transport> Collector<'_, T> {
             monitor: &mut *self.monitor,
             out: Vec::new(),
             stopped: self.stopped.take(),
+            cancelled: self.cancelled,
         };
         for (opcode, name) in table {
             let opcode = *opcode;
@@ -221,6 +228,7 @@ impl<T: Transport> Collector<'_, T> {
             );
         }
         self.stopped = inner.stopped;
+        self.cancelled = inner.cancelled;
         self.out.push((key.to_string(), Value::Map(inner.out)));
     }
 }
@@ -230,6 +238,11 @@ const SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45)
 
 /// Read the display health snapshot. If the display stops replying or
 /// the budget expires after the power query, return an incomplete report.
+///
+/// With a [`CancelToken`](crate::CancelToken) attached to `m`, cancelling
+/// it stops the snapshot before its next command and returns
+/// [`Error::Cancelled`] rather than a partial report, so a caller can
+/// keep its previous report and give the line to a more urgent command.
 pub fn snapshot<T: Transport>(m: &mut Monitor<T>) -> Result<Value> {
     m.within(SNAPSHOT_TIMEOUT, collect_snapshot)
 }
@@ -240,6 +253,7 @@ fn collect_snapshot<T: Transport>(m: &mut Monitor<T>) -> Result<Value> {
         monitor: m,
         out: vec![("power".to_string(), text(power.name()))],
         stopped: None,
+        cancelled: false,
     };
     c.add("model", Monitor::model_name_read, text);
     c.add("serial_number", Monitor::serial_number_read, text);
@@ -315,6 +329,9 @@ fn collect_snapshot<T: Transport>(m: &mut Monitor<T>) -> Result<Value> {
     c.add("lan_ip", Monitor::ip_address_read, |a| text(a.ip));
     c.settings("settings", STATE_SETTINGS);
     c.settings("compute_module", COMPUTE_MODULE_SETTINGS);
+    if c.cancelled {
+        return Err(Error::Cancelled);
+    }
     if let Some(reason) = c.stopped {
         c.out.push(("incomplete".to_string(), text(reason)));
     }
@@ -373,6 +390,64 @@ mod tests {
         assert!(report.contains(r#""power":"on""#));
         assert!(report.contains(r#""incomplete":"stopped at model:"#));
         assert_eq!(m.into_transport().sent.len(), 2);
+    }
+
+    #[test]
+    fn a_cancelled_snapshot_stops_before_its_next_command() {
+        use crate::CancelToken;
+
+        // Power and model answer; the token is raised while the model
+        // is read, so the serial number is never asked for.
+        let token = CancelToken::new();
+        let raised = token.clone();
+        let mut m = monitor(
+            Fake::new()
+                .command(b"01D6", b"0200D60000040001")
+                .command(b"C217", b"C3174D34333100")
+                .on_send(move |sent| {
+                    if sent == 2 {
+                        raised.cancel();
+                    }
+                }),
+        );
+        m.set_cancel_token(Some(token));
+        assert!(matches!(snapshot(&mut m), Err(Error::Cancelled)));
+        assert_eq!(m.into_transport().sent.len(), 2);
+    }
+
+    #[test]
+    fn a_cancelled_token_stops_the_first_command() {
+        let token = crate::CancelToken::new();
+        token.cancel();
+        let mut m = monitor(Fake::new());
+        m.set_cancel_token(Some(token));
+        assert!(matches!(m.power_status_read(), Err(Error::Cancelled)));
+        assert_eq!(m.into_transport().sent.len(), 0);
+    }
+
+    #[test]
+    fn cancelling_wakes_a_retry_wait() {
+        use std::time::{Duration, Instant};
+
+        let token = crate::CancelToken::new();
+        let raised = token.clone();
+        // The model read gets a NULL message, so the monitor waits to
+        // retry; cancelling during that wait ends it early.
+        let mut m = monitor(
+            Fake::new()
+                .command(b"01D6", b"0200D60000040001")
+                .command(b"C217", b"BE"),
+        );
+        m.set_retry_delay(Duration::from_secs(5));
+        m.set_cancel_token(Some(token));
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            raised.cancel();
+        });
+        let started = Instant::now();
+        assert!(matches!(snapshot(&mut m), Err(Error::Cancelled)));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        canceller.join().unwrap();
     }
 
     #[test]

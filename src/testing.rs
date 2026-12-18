@@ -16,6 +16,7 @@ pub struct Fake {
     pending: VecDeque<u8>,
     pub sent: Vec<(u8, Vec<u8>)>,
     reply_addresses: Option<(u8, u8)>,
+    on_send: Option<Box<dyn FnMut(usize) + Send>>,
 }
 
 impl Fake {
@@ -36,6 +37,13 @@ impl Fake {
     #[must_use]
     pub fn reply_addresses(mut self, destination: u8, source: u8) -> Self {
         self.reply_addresses = Some((destination, source));
+        self
+    }
+
+    /// Call `hook` with the number of requests sent so far after each send.
+    #[must_use]
+    pub fn on_send(mut self, hook: impl FnMut(usize) + Send + 'static) -> Self {
+        self.on_send = Some(Box::new(hook));
         self
     }
 
@@ -125,6 +133,10 @@ impl Transport for Fake {
             let n = frame.len();
             frame[n - 2] = protocol::bcc(&frame[1..n - 2]);
             self.pending.extend(frame);
+        }
+        let sent = self.sent.len();
+        if let Some(hook) = self.on_send.as_mut() {
+            hook(sent);
         }
         Ok(())
     }
