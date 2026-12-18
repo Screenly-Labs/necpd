@@ -4,9 +4,8 @@ on:
   push:
     tags: ["v*"]
 
-# Actions are limited to an allowlist (see the `actions` job in ci.yml),
-# all pinned by SHA. Rust tooling and image builds are plain shell:
-# rustup, cargo and the docker buildx CLI, preinstalled on GitHub runners.
+# Actions come only from GitHub and official vendors (see the `actions`
+# job in ci.yml), all pinned by SHA.
 #
 # Nothing by default; each job asks for exactly what it uses, as in
 # Screenly-Labs/wifi-connect. The build jobs compile crate build scripts
@@ -169,8 +168,6 @@ jobs:
   image:
     needs: [linux]
     runs-on: ubuntu-24.04
-    env:
-      IMAGE: ghcr.io/screenly-labs/necpd
     permissions:
       contents: read
       packages: write # push to GHCR (and the attestation, below)
@@ -190,43 +187,37 @@ jobs:
           merge-multiple: true
       - run: chmod +x dist/necpd-*
 
-      # A container builder, for a multi-platform push with provenance.
-      # COPY-only builds need no QEMU.
-      - name: set up buildx
-        run: |
-          docker buildx create --use --name necpd --driver docker-container \
-            --driver-opt image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
-          docker buildx inspect --bootstrap > /dev/null
-      - name: log in to GHCR
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      # CalVer tags: 2026.12.0 (exact), 2026.12 (latest patch that month),
-      # latest. No bare year: under CalVer that reads like a compatibility
-      # promise this project does not make.
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/screenly-labs/necpd
+          # CalVer: 2026.12.0 (exact), 2026.12 (latest patch that month),
+          # latest. No bare {{major}}: under CalVer that is the year, which
+          # reads like a compatibility promise this project does not make.
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+
       - id: push
-        name: build and push
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          month="${version%.*}"
-          docker buildx build . \
-            --platform linux/amd64,linux/arm64,linux/arm/v7 \
-            --tag "${IMAGE}:${version}" \
-            --tag "${IMAGE}:${month}" \
-            --tag "${IMAGE}:latest" \
-            --label "org.opencontainers.image.version=${version}" \
-            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --provenance mode=max \
-            --sbom true \
-            --metadata-file metadata.json \
-            --push
-          digest="$(jq -r '."containerimage.digest" // empty' metadata.json)"
-          [ -n "${digest}" ] || { echo "::error::no image digest in the build metadata"; exit 1; }
-          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
-          echo "pushed ${IMAGE}@${digest}"
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

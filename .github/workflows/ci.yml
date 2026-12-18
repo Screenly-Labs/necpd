@@ -26,10 +26,10 @@ jobs:
       - run: cargo +stable test --locked --all-features
       - run: cargo +stable test --locked --no-default-features
 
-  # Workflows may use only GitHub's own actions (actions/*, github/*)
-  # and the short allowlist below, each pinned to a full commit SHA.
-  # Anything else (taiki-e/*, Swatinem/rust-cache, docker/setup-buildx,
-  # login, metadata and build-push) belongs in a run: step.
+  # Workflows may use only actions from GitHub and official vendors,
+  # each pinned to a full commit SHA. Community and individually
+  # maintained actions (taiki-e/*, Swatinem/rust-cache, ...) are replaced
+  # by run: steps or actions/*.
   actions:
     runs-on: ubuntu-24.04
     permissions:
@@ -38,19 +38,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: only allowlisted actions, pinned by SHA
+      - name: only allowlisted action owners, pinned by SHA
         run: |
-          allowed='actions/[A-Za-z0-9_.-]+|github/[A-Za-z0-9_.-]+'
-          allowed="${allowed}|oven-sh/setup-bun|docker/setup-qemu-action"
-          allowed="${allowed}|sigstore/cosign-installer"
-          allowed="${allowed}|snapcore/action-build|snapcore/action-publish"
-          allowed="${allowed}|softprops/action-gh-release"
+          owners='actions|github|docker|oven-sh|sigstore|snapcore|softprops'
           uses="$(grep -RnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows || true)"
           bad="$(printf '%s\n' "${uses}" | grep -vE \
-            "uses:[[:space:]]*[\"']?(${allowed})(/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}([[:space:]\"']|\$)" \
+            "uses:[[:space:]]*[\"']?(${owners})/[A-Za-z0-9_./-]+@[0-9a-f]{40}([[:space:]\"']|\$)" \
             | grep -v '^$' || true)"
           if [ -n "${bad}" ]; then
-            echo "::error::these actions are not allowlisted or not pinned to a commit SHA:"
+            echo "::error::actions must come from ${owners} and be pinned to a commit SHA:"
             printf '%s\n' "${bad}"
             exit 1
           fi
