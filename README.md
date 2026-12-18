@@ -52,6 +52,10 @@ cargo run --features cli -- --target tcp://192.0.2.10 status
 cargo run --features cli,rpi -- detect
 ```
 
+## Versioning
+
+necpd uses calendar versioning like Anthias: `YYYY.M.PATCH`, with no leading zero on the month (for example `2026.12.0`), tagged `vYYYY.M.PATCH`. `PATCH` counts releases within the month, starting from 0. Cargo treats the year as the major version, so `necpd = "2026.12"` accepts any later release in the same year. Use `necpd = "~2026.12"` to stay within one month.
+
 ## License
 
 MIT; see `LICENSE`.
