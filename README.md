@@ -1,0 +1,61 @@
+# necpd
+
+Synchronous Rust control and diagnostics for Sharp/NEC displays using the NEC external control protocol. Read power and health, query or set opcodes, and use typed commands for the display clock, schedules, proof of play, or picture profiles. The NEC Python SDK served as a protocol reference.
+
+## Using the library
+
+`Monitor<T>` takes any transport that implements `Transport` and its `protocol::ReadExact` supertrait. The built-in transports handle TCP and POSIX serial devices. Use `Monitor::open_for_monitor` to select a built-in transport at runtime, or pass a concrete transport to `Monitor::new`. Calls return `necpd::Result` with a typed `necpd::Error`. Model-specific capabilities vary, so check the result of each command.
+
+```rust,no_run
+# #[cfg(feature = "tcp")]
+# fn main() -> necpd::Result<()> {
+use necpd::{Monitor, PowerState};
+use std::time::Duration;
+
+let mut display = Monitor::open_for_monitor(
+    "tcp://192.0.2.10",
+    Duration::from_secs(2),
+    "1",
+)?;
+if display.power_status_read()? == PowerState::On {
+    let report = necpd::diagnostics::snapshot(&mut display)?;
+    println!("{}", report.to_json());
+}
+# Ok(())
+# }
+# #[cfg(not(feature = "tcp"))]
+# fn main() {}
+```
+
+The protocol and data types also work with default features disabled.
+
+```rust
+use necpd::{PowerState, protocol::parse_monitor_id};
+
+assert_eq!(parse_monitor_id("1").unwrap(), b'A');
+assert_eq!(PowerState::from_value(2), PowerState::Standby);
+```
+
+## Cargo features
+
+| Feature | Default | Provides |
+| --- | --- | --- |
+| `serial` | On | 9600 baud, 8N1 POSIX serial transport on Unix |
+| `tcp` | On | TCP transport, with port 7142 by default |
+| `rpi` | Off | Internal display UART detection from the device tree on Linux Raspberry Pi Compute Modules. Enables `serial`. |
+| `cli` | Off | The `necpd` command-line tool. Uses the enabled transports and adds the `detect` command on Linux with `rpi`. |
+
+## Using the CLI from a checkout
+
+```sh
+cargo run --features cli -- --target tcp://192.0.2.10 status
+cargo run --features cli,rpi -- detect
+```
+
+## License
+
+MIT; see `LICENSE`.
+
+## Acknowledgements
+
+`necpd` is a Rust port of NEC Display Solutions' Python SDK, [necpdsdk](https://github.com/NECDisplaySolutions/necpdsdk), which is MIT-licensed. The SDK was used as the protocol reference, and its opcode reference (`data/controls.txt`) is bundled unchanged with NEC's license in `data/LICENSE-necpdsdk.txt`.
