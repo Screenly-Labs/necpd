@@ -52,6 +52,24 @@ cargo run --features cli -- --target tcp://192.0.2.10 status
 cargo run --features cli,rpi -- detect
 ```
 
+## Releases
+
+Each `vYYYY.M.PATCH` tag publishes:
+
+- **A GitHub Release** with the `necpd` CLI prebuilt for Linux (static musl: `x86_64`, `aarch64`, `armv7`), macOS (Apple Silicon and Intel) and Windows `x86_64`. It also has `SHA256SUMS`, a cosign `.sigstore.json` bundle for each file, and build-provenance attestations (`gh attestation verify <file> --repo Screenly-Labs/necpd`). The Linux builds include `detect`. The Windows build has the TCP transport only.
+- **A container image** of the Linux CLI, `ghcr.io/screenly-labs/necpd`, for amd64, arm64 and arm/v7, tagged with the version, `YYYY.M` and `latest`:
+
+  ```sh
+  docker run --rm ghcr.io/screenly-labs/necpd --target tcp://192.0.2.10 status
+  docker run --rm --device /dev/ttyS0 ghcr.io/screenly-labs/necpd --target /dev/ttyS0 status
+  ```
+
+The crate isn't on crates.io. To use the library, depend on a release tag:
+
+```toml
+necpd = { git = "https://github.com/Screenly-Labs/necpd", tag = "v2026.12.0" }
+```
+
 ## Versioning
 
 necpd uses calendar versioning like Anthias: `YYYY.M.PATCH`, with no leading zero on the month (for example `2026.12.0`), tagged `vYYYY.M.PATCH`. `PATCH` counts releases within the month, starting from 0. Cargo treats the year as the major version, so `necpd = "2026.12"` accepts any later release in the same year. Use `necpd = "~2026.12"` to stay within one month.

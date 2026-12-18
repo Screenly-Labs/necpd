@@ -20,6 +20,7 @@ use necpd::{Monitor, PowerState, Transport, opcode_names, opcodes};
 
 const USAGE: &str = "\
 usage: necpd [--target PATH|tcp://HOST[:PORT]] [--monitor-id ID] [--timeout MS] COMMAND
+       necpd --version
 
 On Linux with the rpi feature, --target defaults to the detected Compute Module UART.
 
@@ -65,6 +66,10 @@ fn parse_args() -> Result<Args, String> {
                 args.timeout = Duration::from_millis(ms);
             }
             "-h" | "--help" => return Err(String::new()),
+            "-V" | "--version" => {
+                println!("necpd {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
             _ => {
                 args.command.push(arg);
                 args.command.extend(it.by_ref());
