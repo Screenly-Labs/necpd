@@ -16,7 +16,7 @@ default = ["serial", "tcp"]
 serial = ["dep:rustix"]
 tcp = []
 rpi = ["serial"]
-cli = ["dep:env_logger"]
+cli = ["dep:env_logger", "dep:log"]
 
 [[bin]]
 name = "necpd"
@@ -25,7 +25,7 @@ required-features = ["cli"]
 
 [dependencies]
 thiserror = "2"
-log = "0.4"
+log = { version = "0.4", optional = true }
 env_logger = { version = "0.11", default-features = false, optional = true }
 
 [target.'cfg(unix)'.dependencies]
