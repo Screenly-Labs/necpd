@@ -80,6 +80,9 @@ pub enum Error {
     /// The requested transport is unavailable on this target or was disabled at build time.
     #[error("{0} transport is unavailable on this build")]
     TransportUnavailable(&'static str),
+    /// The operation was stopped through its [`CancelToken`](crate::CancelToken).
+    #[error("cancelled")]
+    Cancelled,
 }
 
 impl From<io::Error> for Error {

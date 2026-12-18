@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::cancel::CancelToken;
 use crate::protocol::{
     self, DEFAULT_DESTINATION, Error, Payload, Reader, Result, message_type, unexpected,
 };
@@ -119,6 +120,7 @@ pub struct Monitor<T: Transport> {
     destination: u8,
     retry_delay: Duration,
     deadline: Option<Instant>,
+    cancel: Option<CancelToken>,
 }
 
 impl Monitor<Box<dyn Transport>> {
@@ -149,6 +151,7 @@ impl<T: Transport> Monitor<T> {
             destination: DEFAULT_DESTINATION,
             retry_delay: Duration::from_secs(1),
             deadline: None,
+            cancel: None,
         }
     }
 
@@ -179,6 +182,35 @@ impl<T: Transport> Monitor<T> {
     /// How long to wait before the one retry after a protocol error.
     pub fn set_retry_delay(&mut self, delay: Duration) {
         self.retry_delay = delay;
+    }
+
+    /// Stop between commands once `token` is cancelled (see
+    /// [`CancelToken`]); `None` removes it. Every later command fails with
+    /// [`Error::Cancelled`] until the token is removed or replaced.
+    pub fn set_cancel_token(&mut self, token: Option<CancelToken>) {
+        self.cancel = token;
+    }
+
+    fn check_cancelled(&self) -> Result<()> {
+        match &self.cancel {
+            Some(token) if token.is_cancelled() => Err(Error::Cancelled),
+            _ => Ok(()),
+        }
+    }
+
+    /// Sleep for `delay`, waking early (with [`Error::Cancelled`]) if
+    /// the cancel token is raised.
+    fn pause(&self, delay: Duration) -> Result<()> {
+        const SLICE: Duration = Duration::from_millis(20);
+        let until = Instant::now() + delay;
+        loop {
+            self.check_cancelled()?;
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            std::thread::sleep(left.min(SLICE));
+        }
     }
 
     /// Give the transport back (`close` is dropping it).
@@ -235,6 +267,7 @@ impl<T: Transport> Monitor<T> {
     /// Send one frame and read the reply, without retrying.
     pub fn transact(&mut self, message_type: u8, payload: &[u8]) -> Result<protocol::Frame> {
         let frame = protocol::encode(self.destination, message_type, payload)?;
+        self.check_cancelled()?;
         self.transport_io(|transport| transport.send(&frame))?;
         let reply = protocol::read_raw_frame(self)?;
         // Group and broadcast commands are answered by individual monitor IDs.
@@ -259,9 +292,7 @@ impl<T: Transport> Monitor<T> {
                 if self.retry_delay >= self.time_left()? {
                     return Err(Error::Timeout);
                 }
-                if !self.retry_delay.is_zero() {
-                    std::thread::sleep(self.retry_delay);
-                }
+                self.pause(self.retry_delay)?;
                 self.transport_io(Transport::reopen)?;
                 match op(self) {
                     Err(Error::NullMessage) => Err(Error::NotSupported),
