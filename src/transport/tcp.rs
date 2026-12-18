@@ -1,5 +1,7 @@
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{CONNECT_TIMEOUT, LAN_PORT, Transport, remaining};
@@ -15,7 +17,8 @@ pub struct TcpTransport {
 impl TcpTransport {
     /// Connect to `address` (`host:port`; the port defaults to 7142).
     pub fn connect(address: &str, timeout: Duration) -> Result<Self> {
-        let address = resolve(address)?;
+        let limit = CONNECT_TIMEOUT.min(timeout);
+        let address = resolve(address, limit)?;
         let stream = connect(address, timeout)?;
         Ok(Self {
             address,
@@ -31,14 +34,49 @@ impl TcpTransport {
     }
 }
 
-fn resolve(address: &str) -> Result<SocketAddr> {
-    let with_port = if address.parse::<SocketAddr>().is_ok() || has_port(address) {
+/// Resolve `address`, adding the default port. A literal IP address is
+/// used as is; a host name is looked up on a worker thread, bounded by
+/// `limit`, because the system resolver has no timeout of its own.
+fn resolve(address: &str, limit: Duration) -> Result<SocketAddr> {
+    resolve_with(address, limit, |host| {
+        host.to_socket_addrs().map(Iterator::collect)
+    })
+}
+
+fn resolve_with(
+    address: &str,
+    limit: Duration,
+    lookup: impl FnOnce(String) -> io::Result<Vec<SocketAddr>> + Send + 'static,
+) -> Result<SocketAddr> {
+    if let Ok(literal) = address.parse::<SocketAddr>() {
+        return Ok(literal);
+    }
+    if let Ok(ip) = address.parse::<IpAddr>() {
+        return Ok(SocketAddr::new(ip, LAN_PORT));
+    }
+    let with_port = if has_port(address) {
         address.to_string()
     } else {
         format!("{address}:{LAN_PORT}")
     };
-    with_port
-        .to_socket_addrs()?
+    if let Ok(literal) = with_port.parse::<SocketAddr>() {
+        return Ok(literal);
+    }
+    let (tx, rx) = mpsc::channel();
+    // A stalled lookup is abandoned rather than waited for; the thread
+    // exits on its own once the resolver gives up.
+    thread::Builder::new()
+        .name("necpd-resolve".into())
+        .spawn(move || {
+            let _ = tx.send(lookup(with_port));
+        })?;
+    let addresses = match rx.recv_timeout(limit) {
+        Ok(result) => result?,
+        Err(RecvTimeoutError::Timeout) => return Err(Error::Timeout),
+        Err(RecvTimeoutError::Disconnected) => Vec::new(),
+    };
+    addresses
+        .into_iter()
         .next()
         .ok_or_else(|| Error::InvalidArgument(format!("cannot resolve {address:?}")))
 }
@@ -111,8 +149,54 @@ mod tests {
 
     #[test]
     fn adds_the_default_port() {
-        assert_eq!(resolve("127.0.0.1").unwrap().port(), LAN_PORT);
-        assert_eq!(resolve("127.0.0.1:9").unwrap().port(), 9);
+        let limit = Duration::from_secs(1);
+        assert_eq!(resolve("127.0.0.1", limit).unwrap().port(), LAN_PORT);
+        assert_eq!(resolve("127.0.0.1:9", limit).unwrap().port(), 9);
+        assert_eq!(resolve("::1", limit).unwrap().port(), LAN_PORT);
         assert!(!has_port("::1"));
+    }
+
+    #[test]
+    fn literal_addresses_skip_the_resolver() {
+        let address = resolve_with("192.0.2.10", Duration::ZERO, |_| {
+            unreachable!("a literal address needs no lookup")
+        })
+        .unwrap();
+        assert_eq!(address, "192.0.2.10:7142".parse().unwrap());
+    }
+
+    #[test]
+    fn host_names_get_the_default_port() {
+        let address = resolve_with("display.example", Duration::from_secs(1), |host| {
+            assert_eq!(host, "display.example:7142");
+            Ok(vec!["192.0.2.10:7142".parse().unwrap()])
+        })
+        .unwrap();
+        assert_eq!(address.port(), LAN_PORT);
+    }
+
+    #[test]
+    fn a_stalled_lookup_times_out() {
+        let (release, wait) = mpsc::channel::<()>();
+        let started = Instant::now();
+        let error = resolve_with("display.example", Duration::from_millis(50), move |_| {
+            let _ = wait.recv();
+            Ok(Vec::new())
+        })
+        .unwrap_err();
+        assert!(matches!(error, Error::Timeout), "{error:?}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let _ = release.send(());
+    }
+
+    #[test]
+    fn an_empty_lookup_is_an_invalid_argument() {
+        let error = resolve_with(
+            "display.example",
+            Duration::from_secs(1),
+            |_| Ok(Vec::new()),
+        )
+        .unwrap_err();
+        assert!(matches!(error, Error::InvalidArgument(_)), "{error:?}");
     }
 }
