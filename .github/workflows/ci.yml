@@ -40,7 +40,7 @@ jobs:
           persist-credentials: false
       - name: only allowlisted action owners, pinned by SHA
         run: |
-          owners='actions|github|docker|oven-sh|sigstore|snapcore|softprops'
+          owners='actions|github|docker|oven-sh|sigstore|snapcore'
           uses="$(grep -RnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows || true)"
           bad="$(printf '%s\n' "${uses}" | grep -vE \
             "uses:[[:space:]]*[\"']?(${owners})/[A-Za-z0-9_./-]+@[0-9a-f]{40}([[:space:]\"']|\$)" \
