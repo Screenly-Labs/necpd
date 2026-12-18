@@ -1,6 +1,6 @@
 [package]
 name = "necpd"
-version = "2026.12.1"
+version = "2026.12.2"
 description = "Synchronous control and diagnostics for Sharp/NEC displays over the NEC external control protocol"
 edition = "2024"
 rust-version = "1.88"
@@ -16,7 +16,7 @@ default = ["serial", "tcp"]
 serial = ["dep:rustix"]
 tcp = []
 rpi = ["serial"]
-cli = ["dep:env_logger", "dep:log"]
+cli = ["dep:env_logger"]
 
 [[bin]]
 name = "necpd"
@@ -25,7 +25,7 @@ required-features = ["cli"]
 
 [dependencies]
 thiserror = "2"
-log = { version = "0.4", optional = true }
+log = "0.4"
 env_logger = { version = "0.11", default-features = false, optional = true }
 
 [target.'cfg(unix)'.dependencies]
