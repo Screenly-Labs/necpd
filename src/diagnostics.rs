@@ -204,7 +204,10 @@ impl<T: Transport> Collector<'_, T> {
             }
             Err(e) => {
                 if matches!(e, Error::Timeout | Error::Io(_)) {
+                    log::warn!("snapshot stopped at {key}: {e}");
                     self.stopped = Some(format!("stopped at {key}: {e}"));
+                } else {
+                    log::debug!("snapshot field {key}: {e}");
                 }
                 Value::error(&e)
             }

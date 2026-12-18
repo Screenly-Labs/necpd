@@ -17,6 +17,10 @@ pub mod transport;
 #[cfg(test)]
 pub(crate) mod testing;
 
+/// This crate's version, for reporting which protocol code a caller
+/// runs (for example in crash reports).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub use cancel::CancelToken;
 pub use client::{Monitor, OpcodeValue, PowerState, TimingReport};
 pub use protocol::{Error, Result};

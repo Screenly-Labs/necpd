@@ -121,6 +121,7 @@ pub struct Monitor<T: Transport> {
     retry_delay: Duration,
     deadline: Option<Instant>,
     cancel: Option<CancelToken>,
+    last_command: Option<String>,
 }
 
 impl Monitor<Box<dyn Transport>> {
@@ -152,6 +153,7 @@ impl<T: Transport> Monitor<T> {
             retry_delay: Duration::from_secs(1),
             deadline: None,
             cancel: None,
+            last_command: None,
         }
     }
 
@@ -213,6 +215,15 @@ impl<T: Transport> Monitor<T> {
         }
     }
 
+    /// The last command sent, as its message type and payload
+    /// (`"A:01D6"` for a power status read), or `None` before the
+    /// first. After an error it names the command that failed, for
+    /// reports.
+    #[must_use]
+    pub fn last_command(&self) -> Option<&str> {
+        self.last_command.as_deref()
+    }
+
     /// Give the transport back (`close` is dropping it).
     pub fn into_transport(self) -> T {
         self.transport
@@ -268,6 +279,13 @@ impl<T: Transport> Monitor<T> {
     pub fn transact(&mut self, message_type: u8, payload: &[u8]) -> Result<protocol::Frame> {
         let frame = protocol::encode(self.destination, message_type, payload)?;
         self.check_cancelled()?;
+        let command = format!(
+            "{}:{}",
+            char::from(message_type),
+            String::from_utf8_lossy(payload)
+        );
+        log::trace!("send {command} to {:#04x}", self.destination);
+        self.last_command = Some(command);
         self.transport_io(|transport| transport.send(&frame))?;
         let reply = protocol::read_raw_frame(self)?;
         // Group and broadcast commands are answered by individual monitor IDs.
@@ -288,15 +306,25 @@ impl<T: Transport> Monitor<T> {
     /// on the retry means the display does not support the command.
     pub fn with_retry<R>(&mut self, mut op: impl FnMut(&mut Self) -> Result<R>) -> Result<R> {
         match op(self) {
-            Err(Error::UnexpectedReply(_) | Error::NullMessage | Error::Timeout) => {
+            Err(err @ (Error::UnexpectedReply(_) | Error::NullMessage | Error::Timeout)) => {
+                let command = self.last_command.clone().unwrap_or_default();
                 if self.retry_delay >= self.time_left()? {
+                    log::info!("{command}: {err}; no time left to retry");
                     return Err(Error::Timeout);
                 }
+                log::info!("{command}: {err}; reopening and retrying once");
                 self.pause(self.retry_delay)?;
                 self.transport_io(Transport::reopen)?;
                 match op(self) {
-                    Err(Error::NullMessage) => Err(Error::NotSupported),
-                    other => other,
+                    Err(Error::NullMessage) => {
+                        log::debug!("{command}: not supported by this display");
+                        Err(Error::NotSupported)
+                    }
+                    Err(err) => {
+                        log::info!("{command}: retry failed: {err}");
+                        Err(err)
+                    }
+                    ok => ok,
                 }
             }
             other => other,
@@ -575,6 +603,19 @@ pub fn describe_diagnostic_code(code: u8) -> String {
 mod tests {
     use super::*;
     use crate::testing::{Fake, monitor};
+
+    #[test]
+    fn last_command_names_the_command_that_failed() {
+        let mut m = monitor(Fake::new());
+        assert_eq!(m.last_command(), None);
+        assert!(matches!(m.power_status_read(), Err(Error::Timeout)));
+        assert_eq!(m.last_command(), Some("A:01D6"));
+    }
+
+    #[test]
+    fn version_is_the_crate_version() {
+        assert_eq!(crate::VERSION, env!("CARGO_PKG_VERSION"));
+    }
 
     #[test]
     fn rejects_replies_addressed_to_another_controller_or_from_another_monitor() {
