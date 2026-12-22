@@ -456,13 +456,23 @@ impl<T: Transport> Monitor<T> {
         })
     }
 
-    /// `command_power_status_set`: `state` must be on, standby, suspend
-    /// or off. Returns the state the display echoed.
+    /// `command_power_status_set`: `state` must be on or off. Returns
+    /// the state the display echoed.
+    ///
+    /// Off (`0004`) is the display's standby, the same as the remote's
+    /// power key: the display keeps answering, a Compute Module inside
+    /// stays powered, and on brings it back. Standby (`0002`) and
+    /// suspend (`0003`) are states the display can report, not ones it
+    /// takes: a Sharp/NEC V404 echoes them and stays on. They are
+    /// refused here rather than sent and silently ignored.
     pub fn power_status_set(&mut self, state: PowerState) -> Result<PowerState> {
-        let value = state.value();
-        if !(1..=4).contains(&value) {
-            return Err(Error::InvalidArgument(format!("power state {value}")));
+        if !matches!(state, PowerState::On | PowerState::Off) {
+            return Err(Error::InvalidArgument(format!(
+                "power state {} cannot be set; use on, or off for standby",
+                state.name()
+            )));
         }
+        let value = state.value();
         let payload = Payload::new().byte(0xC2).word(0x03D6).word(value);
         self.command(&payload, |r| {
             if r.remaining() != 12 {
@@ -677,6 +687,23 @@ mod tests {
             PowerState::Off
         );
         assert!(m.power_status_set(PowerState::Error).is_err());
+    }
+
+    #[test]
+    fn standby_and_suspend_are_refused_without_sending() {
+        // A V404 echoes 0002 and stays on; nothing should go out.
+        let mut m = monitor(Fake::new());
+        for state in [
+            PowerState::Standby,
+            PowerState::Suspend,
+            PowerState::Other(9),
+        ] {
+            assert!(matches!(
+                m.power_status_set(state),
+                Err(Error::InvalidArgument(reason)) if reason.contains("off for standby")
+            ));
+        }
+        assert_eq!(m.into_transport().sent.len(), 0);
     }
 
     #[test]
