@@ -1,6 +1,6 @@
 [package]
 name = "necpd"
-version = "2026.12.3"
+version = "2026.12.4"
 description = "Synchronous control and diagnostics for Sharp/NEC displays over the NEC external control protocol"
 edition = "2024"
 rust-version = "1.88"
