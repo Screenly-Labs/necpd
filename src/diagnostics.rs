@@ -154,6 +154,7 @@ const COMPUTE_MODULE_SETTINGS: &[(u16, &str)] = &[
 const STATE_SETTINGS: &[(u16, &str)] = &[
     (opcodes::INPUT, "input"),
     (opcodes::PICTURE__BRIGHTNESS, "brightness"),
+    (opcodes::ROOM_LIGHT_SENSING, "room_light_sensing"),
     (opcodes::AUDIO__AUDIO_VOLUME, "volume"),
     (opcodes::AUDIO__MUTE, "mute"),
     (opcodes::SCREEN_MUTE, "screen_mute"),
@@ -173,6 +174,48 @@ fn decode_setting(opcode: u16, result: Result<crate::OpcodeValue>) -> Result<Val
         entries.push(("text", text(name)));
     }
     Ok(Value::map(entries))
+}
+
+/// Brightness while the ambient light sensor sets it.
+///
+/// With Room Light Sensing on, a display such as the V404 dims the
+/// backlight itself and refuses `PICTURE__BRIGHTNESS` with an
+/// "unsupported" result, though the same display reads it (e.g. 70 of
+/// 100) once the sensing is off. Reporting that as "not supported by
+/// this display" is wrong, so the error is replaced by what is going
+/// on. Any other brightness error, or one with the sensing off, stays.
+fn explain_automatic_brightness(settings: &mut [(String, Value)]) {
+    let not_supported = Value::error(&Error::NotSupported);
+    let sensing = settings.iter().find_map(|(k, v)| match v {
+        Value::Map(fields) if k == "room_light_sensing" => {
+            let value = fields.iter().find_map(|(f, v)| match v {
+                Value::Int(n) if f == "value" => Some(*n),
+                _ => None,
+            })?;
+            let mode = fields.iter().find_map(|(f, v)| match v {
+                Value::Text(t) if f == "text" => Some(t.clone()),
+                _ => None,
+            });
+            Some((value, mode))
+        }
+        _ => None,
+    });
+    // 1 is Off; Mode 1 and Mode 2 hand the backlight to the sensor.
+    let Some((value, mode)) = sensing.filter(|(value, _)| *value >= 2) else {
+        return;
+    };
+    for (key, field) in settings.iter_mut() {
+        if key == "brightness" && *field == not_supported {
+            let mode = mode
+                .clone()
+                .unwrap_or_else(|| format!("mode {}", value - 1));
+            *field = Value::map([
+                ("automatic", Value::Bool(true)),
+                ("controlled_by", text("room_light_sensing")),
+                ("text", text(format!("Set by Room Light Sensing ({mode})"))),
+            ]);
+        }
+    }
 }
 
 /// Reads fields one by one, and stops reading once the display stops
@@ -331,6 +374,9 @@ fn collect_snapshot<T: Transport>(m: &mut Monitor<T>) -> Result<Value> {
     c.add("lan_mac", Monitor::lan_mac_address_read, |a| text(a.mac));
     c.add("lan_ip", Monitor::ip_address_read, |a| text(a.ip));
     c.settings("settings", STATE_SETTINGS);
+    if let Some((_, Value::Map(settings))) = c.out.last_mut() {
+        explain_automatic_brightness(settings);
+    }
     c.settings("compute_module", COMPUTE_MODULE_SETTINGS);
     if c.cancelled {
         return Err(Error::Cancelled);
@@ -345,6 +391,80 @@ fn collect_snapshot<T: Transport>(m: &mut Monitor<T>) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::testing::{Fake, monitor};
+
+    fn setting(value: i64, max: i64, label: Option<&str>) -> Value {
+        let mut fields = vec![
+            ("value".to_string(), Value::Int(value)),
+            ("max".to_string(), Value::Int(max)),
+        ];
+        if let Some(label) = label {
+            fields.push(("text".to_string(), text(label)));
+        }
+        Value::Map(fields)
+    }
+
+    fn state(brightness: Value, sensing: Value) -> Vec<(String, Value)> {
+        vec![
+            ("brightness".to_string(), brightness),
+            ("room_light_sensing".to_string(), sensing),
+        ]
+    }
+
+    #[test]
+    fn brightness_set_by_room_light_sensing_is_not_unsupported() {
+        // A V404 with Room Light Sensing on Mode 1: brightness comes
+        // back "unsupported" though the display has it.
+        let mut settings = state(
+            Value::error(&Error::NotSupported),
+            setting(2, 3, Some("Mode 1")),
+        );
+        explain_automatic_brightness(&mut settings);
+        assert_eq!(
+            settings[0].1.to_json(),
+            r#"{"automatic":true,"controlled_by":"room_light_sensing","text":"Set by Room Light Sensing (Mode 1)"}"#
+        );
+    }
+
+    #[test]
+    fn brightness_unsupported_with_sensing_off_stays_unsupported() {
+        let unsupported = Value::error(&Error::NotSupported);
+        let mut settings = state(unsupported.clone(), setting(1, 3, Some("Off")));
+        explain_automatic_brightness(&mut settings);
+        assert_eq!(settings[0].1, unsupported);
+    }
+
+    #[test]
+    fn brightness_unsupported_without_sensing_stays_unsupported() {
+        let unsupported = Value::error(&Error::NotSupported);
+        let mut settings = state(unsupported.clone(), Value::error(&Error::NotSupported));
+        explain_automatic_brightness(&mut settings);
+        assert_eq!(settings[0].1, unsupported);
+    }
+
+    #[test]
+    fn other_brightness_errors_and_readings_are_kept() {
+        let timeout = Value::error(&Error::Timeout);
+        let mut settings = state(timeout.clone(), setting(2, 3, Some("Mode 1")));
+        explain_automatic_brightness(&mut settings);
+        assert_eq!(settings[0].1, timeout);
+
+        let reading = setting(70, 100, None);
+        let mut settings = state(reading.clone(), setting(3, 3, None));
+        explain_automatic_brightness(&mut settings);
+        assert_eq!(settings[0].1, reading);
+    }
+
+    #[test]
+    fn unlabelled_sensing_mode_is_named_by_number() {
+        let mut settings = state(Value::error(&Error::NotSupported), setting(3, 3, None));
+        explain_automatic_brightness(&mut settings);
+        assert!(
+            settings[0]
+                .1
+                .to_json()
+                .contains("Room Light Sensing (mode 2)")
+        );
+    }
 
     #[test]
     fn silent_display_fails_fast() {
