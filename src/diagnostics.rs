@@ -218,6 +218,97 @@ fn explain_automatic_brightness(settings: &mut [(String, Value)]) {
     }
 }
 
+/// Compute Module fields on the display's Service Menu, which its
+/// Setting Lock (default on, passcode 0000) hides from external control.
+const SERVICE_MENU: &[&str] = &[
+    "monitor_control",
+    "shutdown_signal",
+    "ir_signal",
+    "watchdog_enable",
+];
+
+/// Service Menu timers, each used only while its switch is enabled.
+const SERVICE_MENU_TIMERS: &[(&str, &str, &str)] = &[
+    (
+        "power_supply_off_delay",
+        "shutdown_signal",
+        "Shutdown Signal",
+    ),
+    (
+        "watchdog_start_up_time",
+        "watchdog_enable",
+        "the watchdog timer",
+    ),
+    (
+        "watchdog_period_time",
+        "watchdog_enable",
+        "the watchdog timer",
+    ),
+];
+
+fn int_field(fields: &[(String, Value)], key: &str, field: &str) -> Option<i64> {
+    fields.iter().find_map(|(k, v)| match v {
+        Value::Map(inner) if k == key => inner.iter().find_map(|(f, v)| match v {
+            Value::Int(n) if f == field => Some(*n),
+            _ => None,
+        }),
+        _ => None,
+    })
+}
+
+/// Why Compute Module fields read as unsupported, where it is known.
+///
+/// A display in the P/V xx4 series (CM3 slot) keeps Monitor Control,
+/// Shutdown Signal, IR Signal and the watchdog timer on its Compute
+/// Module Service Menu. While the menu's Setting Lock is on, its
+/// default, those opcodes answer "unsupported" even though the settings
+/// are in force: Monitor Control reads unsupported over the very link
+/// it enables. The lock also comes back on by itself (a V404 read all
+/// four, then none after being put in standby). So when all four are
+/// unsupported but the slot's power supply reads, they are reported as
+/// locked. Otherwise, a timer that is unsupported while its switch is
+/// disabled is reported as inactive. Anything else stays an error.
+fn explain_compute_module(fields: &mut [(String, Value)]) {
+    let not_supported = Value::error(&Error::NotSupported);
+    let is_unsupported = |fields: &[(String, Value)], key: &str| {
+        fields.iter().any(|(k, v)| k == key && *v == not_supported)
+    };
+    let locked = int_field(fields, "power_supply", "value").is_some()
+        && SERVICE_MENU.iter().all(|key| is_unsupported(fields, key));
+    for (key, field) in fields.iter_mut() {
+        if *field != not_supported {
+            continue;
+        }
+        let timer = SERVICE_MENU_TIMERS.iter().find(|(k, ..)| k == key);
+        if locked && (SERVICE_MENU.contains(&key.as_str()) || timer.is_some()) {
+            *field = Value::map([
+                ("locked", Value::Bool(true)),
+                (
+                    "text",
+                    text("Hidden while the Compute Module Service Menu's Setting Lock is on"),
+                ),
+            ]);
+        }
+    }
+    if locked {
+        return;
+    }
+    for (timer, switch, label) in SERVICE_MENU_TIMERS {
+        // 1 is Disable for both switches.
+        if int_field(fields, switch, "value") != Some(1) {
+            continue;
+        }
+        for (key, field) in fields.iter_mut() {
+            if key == timer && *field == not_supported {
+                *field = Value::map([
+                    ("inactive", Value::Bool(true)),
+                    ("text", text(format!("Used only while {label} is enabled"))),
+                ]);
+            }
+        }
+    }
+}
+
 /// Reads fields one by one, and stops reading once the display stops
 /// answering, so a display that goes away mid-snapshot costs one
 /// timeout rather than one per field. A cancelled read stops it too,
@@ -378,6 +469,9 @@ fn collect_snapshot<T: Transport>(m: &mut Monitor<T>) -> Result<Value> {
         explain_automatic_brightness(settings);
     }
     c.settings("compute_module", COMPUTE_MODULE_SETTINGS);
+    if let Some((_, Value::Map(fields))) = c.out.last_mut() {
+        explain_compute_module(fields);
+    }
     if c.cancelled {
         return Err(Error::Cancelled);
     }
@@ -464,6 +558,95 @@ mod tests {
                 .to_json()
                 .contains("Room Light Sensing (mode 2)")
         );
+    }
+
+    fn compute_module(unlocked: bool) -> Vec<(String, Value)> {
+        let unsupported = || Value::error(&Error::NotSupported);
+        let field = |key: &str, value: Value| (key.to_string(), value);
+        let switch = |value: i64| {
+            if unlocked {
+                setting(
+                    value,
+                    2,
+                    Some(if value == 2 { "Enable" } else { "Disable" }),
+                )
+            } else {
+                unsupported()
+            }
+        };
+        vec![
+            field("power_supply", setting(2, 2, Some("On"))),
+            field("auto_power_on", setting(2, 2, Some("Enable"))),
+            field("auto_shutdown", unsupported()),
+            field("power_supply_off_delay", unsupported()),
+            field("monitor_control", switch(2)),
+            field("shutdown_signal", switch(1)),
+            field("ir_signal", switch(2)),
+            field("watchdog_enable", switch(1)),
+            field("watchdog_start_up_time", unsupported()),
+            field("watchdog_period_time", unsupported()),
+        ]
+    }
+
+    fn json_of(fields: &[(String, Value)], key: &str) -> String {
+        fields.iter().find(|(k, _)| k == key).unwrap().1.to_json()
+    }
+
+    #[test]
+    fn a_locked_service_menu_is_reported_as_locked() {
+        // The V404 after standby: the four switches and their timers
+        // answer unsupported, the slot's power supply still reads.
+        let mut fields = compute_module(false);
+        explain_compute_module(&mut fields);
+        for key in [
+            "monitor_control",
+            "shutdown_signal",
+            "ir_signal",
+            "watchdog_enable",
+            "power_supply_off_delay",
+            "watchdog_start_up_time",
+            "watchdog_period_time",
+        ] {
+            assert!(json_of(&fields, key).contains(r#""locked":true"#), "{key}");
+        }
+        // Not on the Service Menu: a genuine "unsupported" stays.
+        assert!(json_of(&fields, "auto_shutdown").contains("not supported"));
+        assert!(json_of(&fields, "power_supply").contains(r#""value":2"#));
+    }
+
+    #[test]
+    fn timers_of_disabled_switches_are_reported_inactive() {
+        // The same display unlocked: Shutdown Signal and the watchdog
+        // are disabled, so their timers are unavailable.
+        let mut fields = compute_module(true);
+        explain_compute_module(&mut fields);
+        assert_eq!(
+            json_of(&fields, "power_supply_off_delay"),
+            r#"{"inactive":true,"text":"Used only while Shutdown Signal is enabled"}"#
+        );
+        assert!(json_of(&fields, "watchdog_period_time").contains("the watchdog timer"));
+        assert!(json_of(&fields, "monitor_control").contains(r#""value":2"#));
+        assert!(json_of(&fields, "auto_shutdown").contains("not supported"));
+    }
+
+    #[test]
+    fn a_timer_of_an_enabled_switch_keeps_its_error() {
+        let mut fields = compute_module(true);
+        for (key, value) in &mut fields {
+            if key == "watchdog_enable" {
+                *value = setting(2, 2, Some("Enable"));
+            }
+        }
+        explain_compute_module(&mut fields);
+        assert!(json_of(&fields, "watchdog_start_up_time").contains("not supported"));
+    }
+
+    #[test]
+    fn without_the_power_supply_nothing_is_called_locked() {
+        let mut fields = compute_module(false);
+        fields[0].1 = Value::error(&Error::NotSupported);
+        explain_compute_module(&mut fields);
+        assert!(json_of(&fields, "monitor_control").contains("not supported"));
     }
 
     #[test]
