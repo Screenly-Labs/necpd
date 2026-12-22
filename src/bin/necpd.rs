@@ -27,7 +27,8 @@ On Linux with the rpi feature, --target defaults to the detected Compute Module 
 commands:
   detect                 show the Compute Module and the UART wired to the display
   status                 power state
-  power on|off|standby   set the power state
+  power on|off|standby   set the power state (standby is off: the display
+                         sleeps like on the remote's power key)
   info                   model, serial number, firmware
   diagnostics            everything the display reports, as JSON
   get OPCODE             read a parameter (hex 0x0060 or decimal)
@@ -161,8 +162,9 @@ fn run(args: &Args) -> Result<(), String> {
         ["power", state] => {
             let state = match *state {
                 "on" => PowerState::On,
-                "off" => PowerState::Off,
-                "standby" => PowerState::Standby,
+                // The display has one sleep state, set as off (0004);
+                // 0002 is echoed and ignored.
+                "off" | "standby" => PowerState::Off,
                 other => return Err(format!("unknown power state {other}")),
             };
             println!("{}", m.power_status_set(state).map_err(e)?.name());
